@@ -1,0 +1,2 @@
+# The web page may run exactly these commands as root.
+vpnui ALL=(root) NOPASSWD: /usr/local/sbin/vpn-country status, /usr/local/sbin/vpn-country list, /usr/local/sbin/vpn-country set [A-Z][A-Z]

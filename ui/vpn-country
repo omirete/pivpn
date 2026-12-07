@@ -1,0 +1,276 @@
+#!/usr/bin/python3 -I
+"""Show or change the NordVPN country. Runs as root.
+
+  sudo vpn-country status       current country, as JSON
+  sudo vpn-country list         available countries, as JSON
+  sudo vpn-country set ES       switch; goes back if the new one fails
+
+It never touches the firewall, and every config it writes uses tun0, the only
+way out the firewall allows Wi-Fi devices.
+"""
+import fcntl, ipaddress, json, os, re, subprocess, sys, time
+import urllib.parse, urllib.request
+
+CLIENT = "/etc/openvpn/client"
+CONF = CLIENT + "/nord.conf"
+BASE = CLIENT + "/base.conf"          # the original, known-good config
+MANUAL = CLIENT + "/countries"        # optional hand-made files, e.g. AR.conf
+CACHE = "/var/lib/vpn-country/countries.json"
+LOCK = "/run/vpn-country.lock"
+UNIT = "openvpn-client@nord"
+PING = "103.86.96.100"                # NordVPN's DNS server
+WAIT = 25                             # seconds to wait for each server
+API = "https://api.nordvpn.com/v1/servers"
+FILES = "https://downloads.nordcdn.com/configs/files/ovpn_udp/servers/"
+
+# OpenVPN runs as root and some settings can run programs, so only these are
+# copied from any file. Everything else is dropped.
+ALLOWED = {
+    "client", "proto", "remote", "remote-random", "resolv-retry", "nobind",
+    "tun-mtu", "tun-mtu-extra", "mssfix", "ping", "ping-timer-rem",
+    "reneg-sec", "comp-lzo", "explicit-exit-notify", "verify-x509-name",
+    "remote-cert-tls", "tls-version-min", "pull", "cipher", "data-ciphers",
+    "auth", "key-direction", "verb", "persist-key",
+}
+BLOCKS = {"ca", "tls-auth", "tls-crypt"}
+OURS = ["dev tun0", "auth-user-pass /etc/openvpn/client/auth.txt", "ping-restart 60"]
+
+
+class Problem(Exception):
+    pass
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def write(path, text, mode):
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 pivpn"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        return r.read(8_000_000).decode("utf-8")
+
+
+def build(text, code, host):
+    """Make a safe config from any NordVPN file."""
+    out, block, seen = [], None, set()
+    for raw in text.splitlines():
+        line = raw.strip()
+        if block:
+            if line == f"</{block}>":
+                out.append(line)
+                seen.add(block)
+                block = None
+            elif re.fullmatch(r"[A-Za-z0-9+/=# .:()-]*", line):
+                out.append(line)
+            else:
+                raise Problem("unexpected text in the server's keys")
+            continue
+        m = re.fullmatch(r"<([a-z0-9-]+)>", line)
+        if m:
+            if m[1] not in BLOCKS:
+                raise Problem(f"unexpected section <{m[1]}>")
+            block = m[1]
+            out.append(line)
+            continue
+        words = line.split()
+        if not words or words[0] not in ALLOWED:
+            continue
+        if words[0] == "remote":
+            ipaddress.IPv4Address(words[1])
+            if not (len(words) > 2 and words[2].isdigit()):
+                raise Problem("bad server address")
+            seen.add("remote")
+        if words[0] == "proto" and words[1] not in ("udp", "udp4", "tcp", "tcp-client"):
+            raise Problem("unexpected protocol")
+        out.append(line)
+    if block or not {"remote", "ca"} <= seen or not seen & {"tls-auth", "tls-crypt"}:
+        raise Problem("the server file is incomplete")
+    if not any(l == "client" for l in out):
+        out.insert(0, "client")
+    return "\n".join([f"# vpn-country: {code} {host}"] + OURS + out) + "\n"
+
+
+def from_base(code, host, ip):
+    """The original working config, pointed at another server."""
+    text = re.sub(r"(?m)^remote\s+\S+", "remote " + str(ipaddress.IPv4Address(ip)), read(BASE))
+    text = re.sub(r"(?m)^(verify-x509-name\s+(?:CN=)?)\S+", r"\g<1>" + host, text)
+    return build(text, code, host)
+
+
+def current(text):
+    m = re.search(r"(?m)^# vpn-country: ([A-Z]{2}) (\S+)", text)
+    if m:
+        return m[1], m[2]
+    m = re.search(r"(?m)^verify-x509-name\s+(?:CN=)?(([a-z]{2})\S*\.nordvpn\.com)", text)
+    if m:
+        return {"UK": "GB"}.get(m[2].upper(), m[2].upper()), m[1]
+    return "", ""
+
+
+def manual_codes():
+    try:
+        names = os.listdir(MANUAL)
+    except FileNotFoundError:
+        return {}
+    return {n[:2].upper(): f"{MANUAL}/{n}" for n in names
+            if re.fullmatch(r"[A-Za-z]{2}\.(conf|ovpn)", n)}
+
+
+def countries(fresh=False):
+    if not fresh:
+        try:
+            if time.time() - os.path.getmtime(CACHE) < 86400:
+                return json.loads(read(CACHE))
+        except (OSError, ValueError):
+            pass
+    try:
+        data = [{"id": int(c["id"]), "code": c["code"], "name": c["name"]}
+                for c in json.loads(fetch(API + "/countries"))
+                if re.fullmatch(r"[A-Z]{2}", c["code"])]
+        if not data:
+            raise ValueError("empty list")
+        data.sort(key=lambda c: c["name"])
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        write(CACHE, json.dumps(data), 0o644)
+        return data
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            return json.loads(read(CACHE))     # out of date beats nothing
+        except (OSError, ValueError):
+            return []
+
+
+def recommended(code):
+    cid = next((c["id"] for c in countries() if c["code"] == code), None)
+    if cid is None:
+        raise Problem("NordVPN's country list couldn't be loaded, or it has no such country")
+    query = urllib.parse.urlencode({
+        "filters[country_id]": cid,
+        "filters[servers_groups][identifier]": "legacy_standard",
+        "filters[servers_technologies][identifier]": "openvpn_udp",
+        "limit": 5})
+    good = []
+    for s in json.loads(fetch(f"{API}/recommendations?{query}")):
+        host, ip = s.get("hostname", ""), s.get("station", "")
+        where = {l["country"]["code"] for l in s.get("locations", [])}
+        if code in where and re.fullmatch(r"[a-z0-9-]+\.nordvpn\.com", host):
+            good.append((host, str(ipaddress.IPv4Address(ip))))
+    if not good:
+        raise Problem("NordVPN has no OpenVPN server there right now")
+    return good[:2]
+
+
+def systemctl(*args):
+    subprocess.run(["systemctl", *args, UNIT], timeout=100, check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def vpn_works():
+    return subprocess.run(["ping", "-n", "-c1", "-W2", "-I", "tun0", PING],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def connect(text):
+    write(CONF, text, 0o600)
+    systemctl("--no-block", "restart")
+    time.sleep(3)                       # let the old tunnel go away
+    end = time.time() + WAIT
+    while time.time() < end:
+        if vpn_works():
+            return True
+        time.sleep(1)
+    return False
+
+
+def attempts(code):
+    """Configs to try, best first."""
+    manual = manual_codes().get(code)
+    if manual:
+        text = read(manual)
+        yield build(text, code, current(text)[1] or "own-file")
+        return
+    for host, ip in recommended(code):
+        try:
+            yield build(fetch(FILES + host + ".udp.ovpn"), code, host)
+        except (OSError, ValueError, IndexError, Problem):
+            pass
+        try:
+            yield from_base(code, host, ip)
+        except (OSError, ValueError, IndexError, Problem):
+            pass
+
+
+def switch(code):
+    if not re.fullmatch(r"[A-Z]{2}", code):
+        raise Problem("a country is two capital letters, like ES")
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Problem("a switch is already in progress")
+    old = read(CONF)
+    why = "couldn't connect to that country"
+    configs = []
+    try:
+        configs = list(attempts(code))
+    except (OSError, ValueError):
+        # Perhaps the current VPN is dead, so nothing can be looked up through
+        # it. Stop it so the Pi (not Wi-Fi devices: the firewall still blocks
+        # them) can ask NordVPN directly.
+        systemctl("stop")
+        time.sleep(2)
+        try:
+            configs = list(attempts(code))
+        except (OSError, ValueError, Problem) as e:
+            why = f"couldn't reach NordVPN's server list ({e})"
+    for text in configs[:3]:
+        if connect(text):
+            return
+    back = connect(old)
+    raise Problem(why + ("; went back to the previous server" if back
+                         else "; the previous server isn't answering either, so there's no internet"))
+
+
+def status():
+    code, host = current(read(CONF))
+    return {"code": code, "server": host, "connected": vpn_works()}
+
+
+def main(argv):
+    try:
+        if argv == ["status"]:
+            print(json.dumps(status()))
+        elif argv == ["list"]:
+            known = {c["code"]: c["name"] for c in countries()}
+            for c in manual_codes():
+                known.setdefault(c, c)
+            print(json.dumps([{"code": c, "name": n} for c, n in
+                              sorted(known.items(), key=lambda x: x[1])]))
+        elif len(argv) == 2 and argv[0] == "set":
+            switch(argv[1])
+            print(json.dumps(status()))
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    except Problem as e:
+        print(e, file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"unexpected problem: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

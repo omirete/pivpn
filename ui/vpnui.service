@@ -1,0 +1,16 @@
+# The http://vpn.local page
+[Unit]
+Description=VPN country page
+After=network.target vpnwifi.service
+
+[Service]
+User=vpnui
+ExecStart=/usr/bin/python3 -I /opt/vpnui/vpnui.py
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+PrivateTmp=yes
+MemoryMax=100M
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
