@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates the country page. Run on the Pi:  sudo bash ~/ui/install.sh
+# Installs or updates the country page. Run on the Pi:  sudo bash ~/pivpn/ui/install.sh
 # It doesn't change the firewall, the Wi-Fi or the current VPN connection.
 set -euo pipefail
 cd "$(dirname "$0")"

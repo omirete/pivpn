@@ -54,7 +54,7 @@ In Raspberry Pi Imager choose **Raspberry Pi OS Lite (64-bit)**. Set hostname `p
 
 Plug the Ethernet adapter into the Pi's **USB** port (not PWR IN), cable it to a Deco and power on. Wait about 3 minutes.
 
-### 2. Get the NordVPN file and copy everything to the Pi
+### 2. Get the NordVPN file and copy it to the Pi
 
 Log in to Nord Account, then:
 
@@ -65,11 +65,11 @@ In PowerShell on the PC:
 
 ```powershell
 cd C:\git-projects\pivpn
-scp -r config scripts nord.ovpn omirete@pivpn.local:
+scp nord.ovpn omirete@pivpn.local:
 ssh omirete@pivpn.local
 ```
 
-`scp` copies files to the Pi over SSH; the final `:` means "into my home folder". If `pivpn.local` isn't found, use the Pi's IP address from the Deco app.
+`scp` copies the file to the Pi over SSH; the final `:` means "into my home folder". Or skip it and paste the file's contents with `sudo nano /etc/openvpn/client/nord.conf` in step 5, instead of the `sudo cp` line. If `pivpn.local` isn't found, use the Pi's IP address from the Deco app.
 
 **Everything below runs on the Pi.**
 
@@ -86,11 +86,12 @@ ip -br a
 ```bash
 sudo raspi-config nonint do_wifi_country ES
 sudo apt update
-sudo apt install -y openvpn nftables dnsmasq-base curl
+sudo apt install -y openvpn nftables dnsmasq-base curl git
+git clone https://github.com/omirete/pivpn.git ~/pivpn
 curl -4 https://ifconfig.me; echo
 ```
 
-This sets Spain's Wi-Fi rules and installs the VPN, the firewall, the tool that gives devices addresses, and an IP checker. The last line shows your **real IP**. Note it: it must never appear on Wifi-Germain-PI.
+This sets Spain's Wi-Fi rules and installs the VPN, the firewall, the tool that gives devices addresses, an IP checker and git, then downloads this repo to `~/pivpn` (GitHub asks you to log in if the repo is private). The last line shows your **real IP**. Note it: it must never appear on Wifi-Germain-PI.
 
 ### 5. Start NordVPN
 
@@ -118,15 +119,14 @@ sleep 15; curl -4 https://ifconfig.me; echo
 ### 6. Add the leak protection
 
 ```bash
-sed -i 's/\r$//' ~/config/* ~/scripts/*
-sudo install -m 644 ~/config/nftables.conf /etc/nftables.conf
-sudo install -D -m 644 ~/config/dns.conf /etc/NetworkManager/dnsmasq-shared.d/dns.conf
+sudo install -m 644 ~/pivpn/config/nftables.conf /etc/nftables.conf
+sudo install -D -m 644 ~/pivpn/config/dns.conf /etc/NetworkManager/dnsmasq-shared.d/dns.conf
 sudo systemctl enable nftables
 sudo systemctl restart nftables
 sudo nft list chain inet vpnonly forward
 ```
 
-The first line removes Windows line endings, if any. The rest installs the firewall and tells devices to use Nord's DNS.
+This installs the firewall and tells devices to use Nord's DNS.
 
 **Check:** the output must include `policy drop`.
 
@@ -144,7 +144,7 @@ sudo nmcli con modify vpnwifi 802-11-wireless.mode ap 802-11-wireless.band bg \
   ipv4.method shared ipv6.method disabled \
   wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$WIFIPASS" \
   wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp wifi-sec.pmf 1
-sudo install -m 644 ~/config/vpnwifi.service /etc/systemd/system/vpnwifi.service
+sudo install -m 644 ~/pivpn/config/vpnwifi.service /etc/systemd/system/vpnwifi.service
 sudo systemctl daemon-reload
 sudo systemctl enable vpnwifi
 sudo reboot
@@ -168,21 +168,14 @@ Use a phone with **mobile data off and the normal Wi-Fi forgotten**. SSH in from
 
 ### 9. Add the country page (optional)
 
-A page for changing country from any device on Wifi-Germain-PI. In PowerShell on the PC:
-
-```powershell
-cd C:\git-projects\pivpn
-scp -r ui omirete@pivpn.local:
-ssh omirete@pivpn.local
-```
-
-On the Pi:
+A page for changing country from any device on Wifi-Germain-PI. On the Pi:
 
 ```bash
-sudo bash ~/ui/install.sh
+cd ~/pivpn && git pull
+sudo bash ~/pivpn/ui/install.sh
 ```
 
-Then, on Wifi-Germain-PI, open `http://vpn.local`. If the name doesn't work, use `http://10.42.0.1`, which is the same page. Run the same commands again to update it.
+Then, on Wifi-Germain-PI, open `http://vpn.local`. If the name doesn't work, use `http://10.42.0.1`, which is the same page. To update it, push the changes from the PC and run the same commands again.
 
 - **How it works:** it asks NordVPN's public server list for a good server in that country, connects, and goes back to the previous server if that fails. No file per country is needed.
 - **Leaks:** it doesn't change the firewall. While switching, devices have no internet.
@@ -222,7 +215,7 @@ sudo systemctl restart vpnwifi
 
 ## Troubleshooting
 
-Start with `bash ~/scripts/check.sh`. It changes nothing. Hide public IPs before sharing its output.
+Start with `bash ~/pivpn/scripts/check.sh`. It changes nothing. Hide public IPs before sharing its output.
 
 | Symptom | Likely cause and fix |
 |---|---|

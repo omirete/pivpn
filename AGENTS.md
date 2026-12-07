@@ -11,12 +11,12 @@ Docs and config for a Raspberry Pi Zero 2 W that broadcasts a Wi-Fi network (`Wi
 | `config/nftables.conf` | `/etc/nftables.conf` |
 | `config/dns.conf` | `/etc/NetworkManager/dnsmasq-shared.d/dns.conf` |
 | `config/vpnwifi.service` | `/etc/systemd/system/vpnwifi.service` |
-| `scripts/check.sh` | `~/scripts/check.sh` (read-only health check) |
-| `ui/` | Installed by `sudo bash ~/ui/install.sh`: `/usr/local/sbin/vpn-country`, `/opt/vpnui/`, two services and a sudo rule |
+| `scripts/check.sh` | `~/pivpn/scripts/check.sh` (read-only health check) |
+| `ui/` | Installed by `sudo bash ~/pivpn/ui/install.sh`: `/usr/local/sbin/vpn-country`, `/opt/vpnui/`, two services and a sudo rule |
 
 Not in the repo, only on the Pi: `/etc/openvpn/client/nord.conf`, `/etc/openvpn/client/auth.txt`, and the NetworkManager profile `vpnwifi`.
 
-Editing a file here does **not** change the Pi. Say so, and give the deploy commands.
+The repo is at `C:\git-projects\pivpn` on the PC and `~/pivpn` on the Pi. Editing a file here does **not** change the Pi: it has to be pushed, pulled on the Pi, and installed to the paths above. Say so, and give the commands.
 
 ## Names that must stay in sync
 
@@ -51,7 +51,7 @@ Never read, print or commit `.env`, `auth.txt` or `*.nmconnection`. Don't ask fo
 
 - Access: `ssh omirete@pivpn.local` from the home network. The PC runs Windows, so commands for it must work in PowerShell.
 - **Ask before changing anything on the Pi.** Read-only commands are fine.
-- Diagnose before fixing: run `bash ~/scripts/check.sh`, then change one thing at a time.
+- Diagnose before fixing: run `bash ~/pivpn/scripts/check.sh`, then change one thing at a time.
 - SSH comes in over `eth0`. Don't filter `input` there or touch the `eth0` profile without a way back in: the Pi has no screen.
 - Restarting `nftables` by hand flushes NetworkManager's NAT rules too. `vpnwifi` restarts with it and recreates them; if clients have no internet afterwards, run `sudo systemctl restart vpnwifi`.
 
