@@ -3,6 +3,7 @@
 
   sudo vpn-country status       current country, as JSON
   sudo vpn-country list         available countries, as JSON
+  sudo vpn-country devices      devices on the Wi-Fi now, as JSON
   sudo vpn-country set ES       switch; goes back if the new one fails
 
 It never touches the firewall, and every config it writes uses tun0, the only
@@ -16,6 +17,7 @@ CONF = CLIENT + "/nord.conf"
 BASE = CLIENT + "/base.conf"          # the original, known-good config
 MANUAL = CLIENT + "/countries"        # optional hand-made files, e.g. AR.conf
 CACHE = "/var/lib/vpn-country/countries.json"
+LEASES = "/var/lib/NetworkManager/dnsmasq-wlan0.leases"
 LOCK = "/run/vpn-country.lock"
 UNIT = "openvpn-client@nord"
 PING = "103.86.96.100"                # NordVPN's DNS server
@@ -247,6 +249,41 @@ def status():
     return {"code": code, "server": host, "connected": vpn_works()}
 
 
+def output(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=True).stdout
+
+
+def devices():
+    """Devices the Wi-Fi radio says are connected right now."""
+    found, d = [], None
+    for line in output("iw", "dev", "wlan0", "station", "dump").splitlines():
+        m = re.match(r"Station ([0-9a-f:]{17}) ", line)
+        if m:
+            d = {"mac": m[1], "ip": "", "name": "", "seconds": None}
+            found.append(d)
+            continue
+        m = re.match(r"\s*connected time:\s*(\d+)", line)
+        if m and d:
+            d["seconds"] = int(m[1])
+    ips, names = {}, {}
+    # Devices with a hand-set address have no lease, so ask the neighbour table.
+    for line in output("ip", "-4", "neigh", "show", "dev", "wlan0").splitlines():
+        m = re.match(r"(\S+) .*lladdr ([0-9a-f:]{17})", line)
+        if m:
+            ips[m[2]] = m[1]
+    try:
+        for line in read(LEASES).splitlines():
+            w = line.split()             # expiry, MAC, IP, name, client ID
+            if len(w) >= 4:
+                ips[w[1]] = w[2]
+                names[w[1]] = "" if w[3] == "*" else w[3][:60]
+    except FileNotFoundError:
+        pass
+    for d in found:
+        d["ip"], d["name"] = ips.get(d["mac"], ""), names.get(d["mac"], "")
+    return sorted(found, key=lambda d: (d["name"] == "", d["name"].lower(), d["mac"]))
+
+
 def main(argv):
     try:
         if argv == ["status"]:
@@ -257,6 +294,8 @@ def main(argv):
                 known.setdefault(c, c)
             print(json.dumps([{"code": c, "name": n} for c, n in
                               sorted(known.items(), key=lambda x: x[1])]))
+        elif argv == ["devices"]:
+            print(json.dumps(devices()))
         elif len(argv) == 2 and argv[0] == "set":
             switch(argv[1])
             print(json.dumps(status()))

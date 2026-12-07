@@ -16,6 +16,8 @@ lock = threading.Lock()
 status_lock = threading.Lock()
 state = {"switching": "", "error": ""}
 cached = {"at": 0.0, "value": {}}
+devices_lock = threading.Lock()
+devices_cached = {"at": 0.0, "value": []}
 
 
 def helper(*args, timeout):
@@ -31,6 +33,14 @@ def status():
             cached["value"] = helper("status", timeout=30)
             cached["at"] = time.time()
         return {**cached["value"], **state}
+
+
+def devices(viewer):
+    with devices_lock:
+        if time.time() - devices_cached["at"] > 5:
+            devices_cached["value"] = helper("devices", timeout=30)
+            devices_cached["at"] = time.time()
+        return [{**d, "you": d["ip"] == viewer} for d in devices_cached["value"]]
 
 
 def run_switch(code):
@@ -82,6 +92,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200, f.read(), "text/html")
             elif self.path == "/api/status":
                 self.reply(200, status())
+            elif self.path == "/api/devices":
+                self.reply(200, devices(self.client_address[0]))
             elif self.path == "/api/countries":
                 self.reply(200, helper("list", timeout=60))
             else:

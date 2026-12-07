@@ -11,7 +11,7 @@ CONF=/etc/openvpn/client/nord.conf
 grep -qx 'dev tun0' "$CONF" || die "$CONF doesn't contain 'dev tun0'; see step 5 of README.md"
 nft list chain inet vpnonly forward | grep -q 'policy drop' || die "the firewall isn't loaded"
 
-apt-get install -y avahi-daemon avahi-utils iputils-ping
+apt-get install -y avahi-daemon avahi-utils iputils-ping iw
 id vpnui >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin vpnui
 [ -f /etc/openvpn/client/base.conf ] || install -m 600 "$CONF" /etc/openvpn/client/base.conf
 
@@ -32,4 +32,6 @@ echo "--- CURRENT"
 vpn-country status
 echo "--- COUNTRIES AVAILABLE (expect more than 0)"
 vpn-country list | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+echo "--- DEVICES ON THE WI-FI"
+vpn-country devices
 echo "Done. On the VPN Wi-Fi, open http://vpn.local or http://10.42.0.1"

@@ -180,7 +180,8 @@ Then, on Wifi-Germain-PI, open `http://vpn.local`. If the name doesn't work, use
 - **How it works:** it asks NordVPN's public server list for a good server in that country, connects, and goes back to the previous server if that fails. No file per country is needed.
 - **Leaks:** it doesn't change the firewall. While switching, devices have no internet.
 - **Who can use it:** anyone on Wifi-Germain-PI. There's no password, and it can't be opened from the normal Wi-Fi.
-- **From the command line:** `sudo vpn-country set AR`, `sudo vpn-country status`.
+- **From the command line:** `sudo vpn-country set AR`, `sudo vpn-country status`, `sudo vpn-country devices`.
+- **Connected devices:** the page lists what's on Wifi-Germain-PI now, with each device's name, address and time connected. Anyone on that Wi-Fi can see the list.
 - **If a country never connects:** download its UDP file from NordVPN and save it on the Pi as `/etc/openvpn/client/countries/AR.conf` (two-letter code). The page will use that instead.
 
 **Test:** switch country twice with the phone set up as in step 8. ipleak.net must never show your real IP.

@@ -36,10 +36,10 @@ The repo is at `C:\git-projects\pivpn` on the PC and `~/pivpn` on the Pi. Editin
 
 ### The country page (`ui/`)
 
-- `vpnui.py` is unprivileged. Its only root access is `vpn-country status`, `list` and `set XX`, through `vpnui.sudoers`. Don't widen that.
+- `vpnui.py` is unprivileged. Its only root access is `vpn-country status`, `list`, `devices` and `set XX`, through `vpnui.sudoers`. Don't widen that.
 - `vpn-country` rebuilds every config from an allowlist and always writes `dev tun0`. OpenVPN runs as root and some directives execute programs, so never pass a downloaded file through as is.
 - It must not touch the firewall. It listens only on `10.42.0.1` and checks the client address, the `Host` header and, for changes, `X-Vpnui`.
-- Python standard library only; no external assets in the page.
+- Python standard library only; no external assets in the page. Device names are chosen by the devices, so only ever show them with `textContent`.
 
 ## Secrets
 

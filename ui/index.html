@@ -30,6 +30,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-he
 .star[aria-pressed=true]{color:var(--wait)}
 button:disabled{cursor:default;opacity:.5}
 :focus-visible{outline:3px solid var(--ok);outline-offset:-3px}
+details{margin:0 0 1.25rem}
+summary{cursor:pointer;font-weight:600;padding:.4rem 0}
+#devs{margin-top:.35rem}
+#devs li{flex-wrap:wrap;gap:.1rem .75rem;padding:.65rem .9rem}
+#devs b{flex:1 1 60%;font-weight:500;overflow-wrap:anywhere}
+#devs em{font-style:normal;color:var(--ok);font-size:.85rem;font-weight:600;margin-left:.5rem}
+#devs span{color:var(--soft);font-size:.9rem}
 .note{color:var(--soft);font-size:.9rem}
 </style>
 </head>
@@ -37,6 +44,7 @@ button:disabled{cursor:default;opacity:.5}
 <main>
 <section id="now" aria-live="polite"><h1 id="name">Loading…</h1><p id="state"></p><p id="detail"></p></section>
 <p id="error" role="alert" hidden></p>
+<details open><summary id="count">Connected devices</summary><ul id="devs"></ul></details>
 <input id="find" type="search" placeholder="Find a country" aria-label="Find a country" autocomplete="off">
 <ul id="list"></ul>
 <p class="note" id="empty">Loading countries…</p>
@@ -105,9 +113,31 @@ async function refresh() {
 }
 async function change(code) {
   if (busy) return;
+  scrollTo(0, 0);
   try { await api("/api/switch", {code}); now = {...now, switching: code, error: ""}; drawNow(); drawList(); }
   catch (e) { showError("Switch failed: " + e.message + "."); }
   clearTimeout(timer); timer = setTimeout(refresh, 2000);
+}
+function since(s) {
+  if (s === null) return "";
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return m < 1 ? "just joined" : h < 1 ? m + " min" : h < 24 ? h + " h " + m % 60 + " min" : Math.floor(h / 24) + " d " + h % 24 + " h";
+}
+async function loadDevices() {
+  try {
+    const list = await api("/api/devices");
+    $("count").textContent = `Connected devices (${list.length})`;
+    $("devs").replaceChildren(...list.map(d => {
+      const li = document.createElement("li"), b = document.createElement("b"), t = document.createElement("span"), w = document.createElement("span");
+      b.textContent = d.name || "Unnamed device";
+      if (d.you) { const e = document.createElement("em"); e.textContent = "This device"; b.append(e); }
+      t.textContent = since(d.seconds);
+      w.style.flexBasis = "100%"; w.textContent = (d.ip || "No address yet") + " · " + d.mac;
+      li.append(b, t, w);
+      return li;
+    }));
+  } catch { $("count").textContent = "Connected devices (couldn't update)"; }
+  setTimeout(loadDevices, 10000);
 }
 async function load() {
   try { all = await api("/api/countries"); } catch {}
@@ -115,7 +145,7 @@ async function load() {
   drawList(); if (now.connected !== undefined) drawNow();
 }
 $("find").oninput = drawList;
-refresh(); load();
+refresh(); load(); loadDevices();
 </script>
 </body>
 </html>
