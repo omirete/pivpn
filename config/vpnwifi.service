@@ -1,0 +1,17 @@
+# Goes to /etc/systemd/system/vpnwifi.service
+[Unit]
+Description=VPN Wi-Fi, only if the firewall is loaded
+Requires=nftables.service NetworkManager.service
+After=nftables.service NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/sbin/nft list chain inet vpnonly forward
+ExecStart=/usr/bin/nmcli --wait 60 con up vpnwifi
+ExecStop=-/usr/bin/nmcli con down vpnwifi
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
